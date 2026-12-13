@@ -867,3 +867,40 @@ html[data-theme='dark'] {
     margin: 8px 0;
   }
 }
+
+/* Keep category labels together and place date/status on the second line on narrow panels. */
+.app td .chip {
+  display: inline-block;
+  max-width: 15rem;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+.app .transactions-panel td .chip {
+  max-width: 9rem;
+}
+.transactions-panel th {
+  font-size: 12px;
+  color: var(--dim);
+}
+.transactions-panel .amount {
+  white-space: nowrap;
+}
+@media (max-width: 1450px) {
+  .transactions-panel :is(td,th):is(:nth-child(3),:nth-child(4)) {
+    display: none;
+  }
+  .transactions-panel .transaction-title .mobile-transaction-meta {
+    display: block;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .transactions-panel :is(td,th) {
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 550px) {
+  .transactions-panel .transaction-icon { display: none; }
+  .transactions-panel .record-actions { flex-direction: column; gap: 0; }
+  .transactions-panel :is(td,th) { padding-inline: 5px; }
+  .transactions-panel .amount { white-space: normal; overflow-wrap: anywhere; }
+}

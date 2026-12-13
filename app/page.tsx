@@ -993,15 +993,15 @@ export default function App() {
                 }
               </p>
             </div>
-            {page !== 'mountain' && parent !== 'settings' && (
+            {(page === 'accounts' || page === 'categories') && (
               <button
                 className="primary"
                 onClick={() =>
-                  open(page === 'accounts' ? 'account' : page === 'categories' ? 'category' : 'transaction')
+                  open(page === 'accounts' ? 'account' : 'category')
                 }
               >
                 <Plus size={17} />
-                {page === 'accounts' ? 'Nova conta' : page === 'categories' ? 'Nova categoria' : 'Registrar'}
+                {page === 'accounts' ? 'Nova conta' : 'Nova categoria'}
               </button>
             )}
           </div>
@@ -1991,7 +1991,7 @@ export default function App() {
                         kind,
                         formScope,
                         house,
-                      ).some((c) => c.household_id) && (
+                      ).some((c) => c.household_id && !hiddenIds.has(c.id)) && (
                         <p className="form-note">
                           Ao usar uma categoria da casa, o CUME cria ou reutiliza uma categoria pessoal com o mesmo
                           nome. Seu lançamento continua privado.
