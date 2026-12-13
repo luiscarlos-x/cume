@@ -15,7 +15,7 @@ export function deletionBlock(table: DeletableTable, record: Row, data: Data): s
     if (data.budgets.some(item => item.category_id === record.id)) return 'Esta categoria tem um orçamento. Remova o orçamento em Planejamento antes de apagá-la.';
   } else {
     if (data.settlements.some(item => item.transaction_id === record.id)) return 'Este lançamento tem um histórico de acertos e não pode ser apagado.';
-    if (data.transaction_splits.some(item => item.transaction_id === record.id)) return 'Remova o rateio em Rateios e acertos antes de apagar este lançamento.';
+    if (data.transaction_splits.some(item => item.transaction_id === record.id)) return 'Este lançamento tem uma divisão registrada e não pode ser apagado.';
   }
   return '';
 }
@@ -24,7 +24,7 @@ export function deletionError(table: DeletableTable, error: {code?: string; mess
   if (error.code === '23503' && table === 'accounts') return 'Esta conta possui registros vinculados e não pode ser apagada.';
   if (error.code === '23503') return table === 'categories'
     ? 'Esta categoria está vinculada a lançamentos ou orçamentos. Altere esses vínculos antes de apagá-la.'
-    : 'Este lançamento está vinculado a um rateio ou acerto. Revise os vínculos em Rateios e acertos.';
+    : 'Este lançamento está vinculado a um rateio ou acerto.';
   if (error.code === '42501') return 'Você não tem permissão para apagar este registro.';
   return error.message;
 }
