@@ -54,7 +54,7 @@ import { createBrowserAuthStorage } from '../lib/auth-storage';
 import GoalPanel from '../components/goals';
 import Intelligence, { SafeSummary } from '../components/intelligence';
 import { dashboardData } from '../lib/visibility';
-import { accountBalance } from '../lib/intelligence';
+import { accountBalance, monthEnd, presets, periodBounds, type Preset } from '../lib/intelligence';
 import { canDeleteRecord, deletionBlock, deletionError, type DeletableTable } from '../lib/deletion';
 import { CategoryList, Flow } from '../components/overview';
 import { Settings, Download } from 'lucide-react';
@@ -86,7 +86,7 @@ export default function App() {
     sequence = useRef(0),
     monthRef = useRef(today().slice(0, 7));
   const [exporting, setExporting] = useState(false),
-    [chartRange, setChartRange] = useState<{ start: string; end: string } | null>(null),
+    [chartRange, setChartRange] = useState<Preset | { start: string; end: string } | null>(null),
     [rangeStart, setRangeStart] = useState(today().slice(0, 7) + '-01'),
     [rangeEnd, setRangeEnd] = useState(today()),
     [rangeError, setRangeError] = useState(''),
@@ -154,17 +154,19 @@ export default function App() {
     );
   useEffect(() => {
     setChartRange(null);
-    setRangeStart(month + '-01');
-    setRangeEnd(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10));
-    setRangeError('');
   }, [month]);
-  function weekRange(previous: boolean) {
-    const d = new Date(today() + 'T12:00:00Z');
-    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - (previous ? 7 : 0));
-    setRangeStart(d.toISOString().slice(0, 10));
-    d.setUTCDate(d.getUTCDate() + 6);
-    setRangeEnd(d.toISOString().slice(0, 10));
+  function syncDates(bounds: { start: string; end: string }) {
+    setRangeStart(bounds.start);
+    setRangeEnd(bounds.end);
     setRangeError('');
+  }
+  function applyRange(value: typeof chartRange) {
+    setChartRange(value);
+    syncDates(
+      typeof value === 'string'
+        ? periodBounds(value, today(), transactions)
+        : value || { start: month + '-01', end: monthEnd(month) },
+    );
   }
   function notify(s: string) {
     setToast(s);
@@ -555,15 +557,13 @@ export default function App() {
               .eq('owner_user_id', user!.id)
               .eq('grantee_user_id', peer)
               .eq('household_id', house)
-          : await client
-              .current!.from('data_permissions')
-              .upsert({
-                owner_user_id: user!.id,
-                grantee_user_id: peer,
-                household_id: house,
-                level,
-                updated_at: new Date().toISOString(),
-              });
+          : await client.current!.from('data_permissions').upsert({
+              owner_user_id: user!.id,
+              grantee_user_id: peer,
+              household_id: house,
+              level,
+              updated_at: new Date().toISOString(),
+            });
       if (r.error) throw r.error;
       await refresh();
       notify('Permissão atualizada.');
@@ -583,9 +583,19 @@ export default function App() {
     planned = period
       .filter((t) => t.status === 'planned')
       .reduce((s, t) => s + (t.kind === 'income' ? 1 : -1) * Number(t.amount_cents), 0),
-    analysisRows = chartRange
-      ? transactions.filter((t) => t.occurred_on >= chartRange.start && t.occurred_on <= chartRange.end)
-      : period,
+    bounds = typeof chartRange === 'string' ? periodBounds(chartRange, today(), transactions) : chartRange,
+    periodCaption =
+      typeof chartRange === 'string'
+        ? chartRange
+        : bounds
+          ? [bounds.start, bounds.end].map((day) => day.split('-').reverse().join('/')).join(' – ')
+          : 'Mês selecionado',
+    analysisRows =
+      chartRange === 'Todo o período'
+        ? transactions
+        : bounds
+          ? transactions.filter((t) => t.occurred_on >= bounds.start && t.occurred_on <= bounds.end)
+          : period,
     rows = (
       page === 'overview'
         ? period
@@ -994,12 +1004,7 @@ export default function App() {
               </p>
             </div>
             {(page === 'accounts' || page === 'categories') && (
-              <button
-                className="primary"
-                onClick={() =>
-                  open(page === 'accounts' ? 'account' : 'category')
-                }
-              >
+              <button className="primary" onClick={() => open(page === 'accounts' ? 'account' : 'category')}>
                 <Plus size={17} />
                 {page === 'accounts' ? 'Nova conta' : 'Nova categoria'}
               </button>
@@ -1146,14 +1151,16 @@ export default function App() {
                     <h2>Movimentações por categoria</h2>
                     <p>Valores confirmados. Selecione uma categoria para abrir o extrato.</p>
                   </div>
-                  <details className="period-select">
+                  <details
+                    className="period-select"
+                    onToggle={(e) => {
+                      if (e.currentTarget.open)
+                        syncDates(bounds || { start: month + '-01', end: monthEnd(month) });
+                    }}
+                  >
                     <summary>
                       <CalendarDays size={16} />
-                      {chartRange
-                        ? chartRange.start.split('-').reverse().join('/') +
-                          ' – ' +
-                          chartRange.end.split('-').reverse().join('/')
-                        : 'Mês selecionado'}
+                      {periodCaption}
                       <ChevronRight size={15} />
                     </summary>
                     <form
@@ -1164,11 +1171,27 @@ export default function App() {
                           setRangeError('A data final deve ser igual ou posterior à data inicial.');
                           return;
                         }
-                        setChartRange({ start: rangeStart, end: rangeEnd });
+                        applyRange({ start: rangeStart, end: rangeEnd });
                         setRangeError('');
                         e.currentTarget.closest('details')?.removeAttribute('open');
                       }}
                     >
+                      <div className="range-quick" role="group" aria-label="Períodos rápidos">
+                        {presets.map((label) => (
+                          <button
+                            type="button"
+                            className="secondary"
+                            key={label}
+                            aria-pressed={chartRange === label}
+                            onClick={(e) => {
+                              applyRange(label);
+                              e.currentTarget.closest('details')?.removeAttribute('open');
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                       <div className="form-grid">
                         <label>
                           Data inicial
@@ -1190,17 +1213,11 @@ export default function App() {
                         </label>
                       </div>
                       <div className="period-actions">
-                        <button type="button" className="secondary" onClick={() => weekRange(false)}>
-                          Esta semana
-                        </button>
-                        <button type="button" className="secondary" onClick={() => weekRange(true)}>
-                          Semana passada
-                        </button>
                         <button type="submit" className="primary">
                           Aplicar período
                         </button>
                         {chartRange && (
-                          <button type="button" className="text-button" onClick={() => setChartRange(null)}>
+                          <button type="button" className="text-button" onClick={() => applyRange(null)}>
                             Voltar ao mês
                           </button>
                         )}
@@ -1299,8 +1316,8 @@ export default function App() {
               )}
               {chartRange && (
                 <div className="info-banner">
-                  Período: {dateLabel(chartRange.start)} a {dateLabel(chartRange.end)}
-                  <button className="text-button" onClick={() => setChartRange(null)}>
+                  Período selecionado · {periodCaption}
+                  <button className="text-button" onClick={() => applyRange(null)}>
                     Voltar ao mês
                   </button>
                 </div>

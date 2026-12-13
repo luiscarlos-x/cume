@@ -43,3 +43,24 @@ export function simulate(safe:ReturnType<typeof safeSpending>,price:number,insta
  const inCycle=cycleInstallments+recurringCount*recurring,free=safe.free-inCycle;
  return {schedule,inCycle,free,first,daily:safe.expired?0:Math.floor(Math.max(0,free)/safe.days),future:price-cycleInstallments,total:price,recurring,delay:safe.goal>0?Math.ceil(price/safe.goal):null};
 }
+
+export const presets = ['Esta semana', 'Semana passada', 'Este mês', 'Mês passado', 'Todo o período'] as const;
+export type Preset = (typeof presets)[number];
+
+export function periodBounds(preset: Preset, now: string, items: Row[] = []) {
+  if (preset === 'Todo o período') {
+    let start = '', end = '';
+    for (const {occurred_on: day} of items) {
+      if (!start || day < start) start = day;
+      if (!end || day > end) end = day;
+    }
+    return {start: start || now, end: end || now};
+  }
+  if (preset === 'Este mês' || preset === 'Mês passado') {
+    const start = monthDate(now.slice(0,7) + '-01', preset === 'Mês passado' ? -1 : 0);
+    return {start, end: monthEnd(start.slice(0,7))};
+  }
+  const weekday = new Date(now + 'T12:00:00Z').getUTCDay();
+  const start = addDays(now, -(weekday + 6) % 7 - (preset === 'Semana passada' ? 7 : 0));
+  return {start, end: addDays(start, 6)};
+}
