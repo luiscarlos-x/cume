@@ -40,3 +40,33 @@ export function categoryUsage(data: Data, uid: string) {
     }))
     .sort((a, b) => a.category.name.localeCompare(b.category.name, 'pt-BR'));
 }
+
+// Use cumulative cents, not rounded display percentages, to position each boundary.
+export function pieSlices({ rows, total }: ReturnType<typeof breakdown>) {
+  if (total <= 0) return [];
+  const point = (fraction: number, radius: number) => {
+    const angle = fraction * 2 * Math.PI;
+    return [radius * Math.sin(angle), -radius * Math.cos(angle)];
+  };
+  let before = 0;
+  return rows
+    .filter((row) => row.amount > 0)
+    .map((row) => {
+      const start = before / total;
+      before += row.amount;
+      const end = before / total;
+      const share = row.amount / total;
+      const [x, y] = point((start + end) / 2, share === 1 ? 0 : 60);
+      const path =
+        share === 1
+          ? 'M0 -100 A100 100 0 1 1 0 100 A100 100 0 1 1 0 -100 Z'
+          : `M0 0 L${point(start, 100).join(' ')} A100 100 0 ${share > 0.5 ? 1 : 0} 1 ${point(end, 100).join(' ')} Z`;
+      const percent =
+        share < 0.001
+          ? '<0,1%'
+          : share > 0.999 && share < 1
+            ? '>99,9%'
+            : share.toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+      return { ...row, share, path, x, y, percent };
+    });
+}

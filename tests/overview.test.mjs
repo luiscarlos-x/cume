@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { breakdown, categoryUsage } from '../lib/overview.ts';
+import { breakdown, categoryUsage, pieSlices } from '../lib/overview.ts';
 import { emptyData, totals } from '../lib/finance.ts';
 import { dashboardData } from '../lib/visibility.ts';
 test('origens e destinos fecham com os totais confirmados e respeitam contas ocultas', () => {
@@ -61,4 +61,28 @@ test('categorias separadas por ID, vínculos em todo o histórico e preferência
       [3, true, false],
     ],
   );
+});
+
+test('pizza vazia e círculo completo com apenas uma categoria', () => {
+  assert.deepEqual(pieSlices(breakdown([], [], 'income')), []);
+  const [only] = pieSlices(
+    breakdown([{ category_id: 'a', kind: 'income', amount_cents: 17, status: 'confirmed' }], [], 'income'),
+  );
+  assert.equal(only.percent, '100%');
+  assert.equal(only.path.match(/A100/g).length, 2);
+  assert.equal(Math.hypot(only.x, only.y), 0);
+});
+test('fatias consideram centavos, inclusive as categorias além das cinco primeiras', () => {
+  const rows = [100000, 13000, 100, 4, 3, 2, 1].map((amount_cents, i) => ({
+    category_id: String(i),
+    kind: 'expense',
+    amount_cents,
+    status: 'confirmed',
+  }));
+  const slices = pieSlices(breakdown(rows, [], 'expense'));
+  assert.equal(slices.length, 7);
+  assert.ok(Math.abs(slices.reduce((s, r) => s + r.share, 0) - 1) < 1e-12);
+  assert.equal(slices[6].percent, '<0,1%');
+  assert.match(slices[0].path, /A100 100 0 1 1/);
+  assert.ok(slices.every((s) => !s.path.includes('NaN') && s.path.endsWith('Z')));
 });

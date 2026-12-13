@@ -904,3 +904,35 @@ html[data-theme='dark'] {
   .transactions-panel :is(td,th) { padding-inline: 5px; }
   .transactions-panel .amount { white-space: normal; overflow-wrap: anywhere; }
 }
+
+.flow-pie {
+  display:grid;
+  grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);
+  align-items:center;
+  gap:clamp(14px,2vw,32px);
+  margin:0 auto 24px;
+  max-width:460px;
+  font-variant-numeric:tabular-nums;
+}
+.flow-pie svg { width:100%; max-width:224px; display:block; justify-self:center; }
+.flow-pie path {
+  cursor:pointer;
+  stroke:var(--surface);
+  stroke-width:1.3;
+  stroke-linejoin:round;
+  transition:transform .16s ease;
+}
+.flow-pie path.slice-active { transform:scale(1.038); }
+.flow-pie path:focus-visible { outline:none; stroke:var(--ink); stroke-width:3; }
+.flow-pie text { pointer-events:none; fill:#fff; font-weight:700; }
+.pie-detail {display:grid;gap:4px;overflow-wrap:anywhere;}
+.pie-detail>div {font-weight:600;font-size:15px;}
+.pie-detail i,.slice-key {display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;}
+.pie-detail strong {font-size:clamp(22px,2.1vw,32px);color:var(--ink)}
+.pie-detail small {color:var(--dim);font-size:13px}
+.flow-record.current-flow {background:var(--soft)}
+@media(max-width:480px){
+  .flow-pie {grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;}
+  .pie-detail>div {font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){.flow-pie path{transition:none}}

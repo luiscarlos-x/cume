@@ -25,7 +25,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { money, type Row, type Data } from '../lib/finance';
-import { breakdown, categoryUsage } from '../lib/overview';
+import { breakdown, categoryUsage, pieSlices } from '../lib/overview';
 import { canDeleteRecord } from '../lib/deletion';
 
 const normal = (s: string) =>
@@ -58,6 +58,14 @@ function SymbolTag({ name }: { name: string }) {
     </span>
   );
 }
+const palettes = {
+  income: ['#216047', '#39788f', '#9a5b22', '#715eab', '#99703b', '#a84f61', '#247e78', '#5f7536'],
+  expense: ['#b25437', '#207667', '#926521', '#52699f', '#9a486c', '#477441', '#74549a', '#296f88'],
+};
+function sliceColor(kind: keyof typeof palettes, index: number) {
+  return palettes[kind][index] ?? `hsl(${(index * 137.508) % 360} 46% 36%)`;
+}
+
 export function Flow({
   items,
   categories,
@@ -69,9 +77,17 @@ export function Flow({
   kind: 'income' | 'expense';
   select: (id: string) => void;
 }) {
-  const { rows, total } = breakdown(items, categories, kind),
+  const result = breakdown(items, categories, kind),
+    rows = pieSlices(result),
+    total = result.total,
     incoming = kind === 'income';
   const [expanded, setExpanded] = useState(false);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const selected = Math.max(
+    0,
+    rows.findIndex((r) => r.id === highlight),
+  );
+  const current = rows[selected];
   const Arrow = incoming ? ArrowDownLeft : ArrowUpRight;
   return (
     <section className={'flow ' + kind}>
@@ -88,13 +104,71 @@ export function Flow({
         <p>Nenhuma {incoming ? 'entrada confirmada' : 'saída confirmada'} no período.</p>
       ) : (
         <>
+          <div className="flow-pie">
+            <svg
+              viewBox="-106 -106 212 212"
+              role="group"
+              aria-label={incoming ? 'Gráfico de pizza das entradas' : 'Gráfico de pizza das saídas'}
+              onMouseLeave={() => setHighlight(null)}
+            >
+              {rows.map((r, i) => (
+                <g key={r.id}>
+                  <path
+                    d={r.path}
+                    fill={sliceColor(kind, i)}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Ver ${r.name} no extrato, ${r.percent}, ${money(r.amount)}`}
+                    className={highlight === r.id ? 'slice-active' : ''}
+                    onMouseEnter={() => setHighlight(r.id)}
+                    onFocus={() => setHighlight(r.id)}
+                    onBlur={() => setHighlight(null)}
+                    onClick={() => select(r.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        select(r.id);
+                      }
+                    }}
+                  />
+                  {r.share >= 0.16 && (
+                    <text
+                      aria-hidden="true"
+                      x={r.x}
+                      y={r.y}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={r.share === 1 ? 22 : 14}
+                    >
+                      {r.percent}
+                    </text>
+                  )}
+                </g>
+              ))}
+            </svg>
+            <div className="pie-detail">
+              <div>
+                <i style={{ backgroundColor: sliceColor(kind, selected) }} />
+                {current.name}
+              </div>
+              <strong>{current.percent}</strong>
+              <b>{money(current.amount)}</b>
+              <small>
+                {current.count} {current.count === 1 ? 'lançamento' : 'lançamentos'}
+              </small>
+            </div>
+          </div>
           <div className="flow-label">
             <span>Categoria e participação</span>
             <span>Valor</span>
           </div>
-          {(expanded ? rows : rows.slice(0, 5)).map((r) => (
+          {(expanded ? rows : rows.slice(0, 5)).map((r, i) => (
             <button
-              className="flow-record"
+              className={'flow-record' + (highlight === r.id ? ' current-flow' : '')}
+              onMouseEnter={() => setHighlight(r.id)}
+              onMouseLeave={() => setHighlight(null)}
+              onFocus={() => setHighlight(r.id)}
+              onBlur={() => setHighlight(null)}
               key={r.id}
               onClick={() => select(r.id)}
               title={'Ver no extrato • ' + r.count + ' lançamento(s)'}
@@ -102,13 +176,14 @@ export function Flow({
               <SymbolTag name={r.name} />
               <span className="flow-body">
                 <span>
-                  <b>{r.name}</b>{' '}
-                  <small>
-                    {(r.amount / total).toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 })}
-                  </small>
+                  <b>
+                    <i className="slice-key" style={{ backgroundColor: sliceColor(kind, i) }} />
+                    {r.name}
+                  </b>{' '}
+                  <small>{r.percent}</small>
                 </span>
                 <span className="flow-track">
-                  <span style={{ width: (r.amount / total) * 100 + '%' }} />
+                  <span style={{ width: r.share * 100 + '%', backgroundColor: sliceColor(kind, i) }} />
                 </span>
               </span>
               <b>{money(r.amount)}</b>
