@@ -46,6 +46,7 @@ import {
   accountTypes,
   transactionCategories,
 } from '../lib/finance';
+import { canUseAccount, matchingCategory, scopeBlock } from '../lib/transaction-scope';
 import { readData } from '../lib/data';
 import ThemeToggle from '../components/theme-toggle';
 import CsvExport from '../components/csv-export';
@@ -318,11 +319,7 @@ export default function App() {
       nextHouse = r?.household_id || house,
       allowed = data.accounts
         .filter((a) => !a.is_hidden || a.id === r?.account_id)
-        .filter(
-          (a) =>
-            (!a.household_id && a.owner_user_id === user?.id) ||
-            (nextScope === 'household' && a.household_id === nextHouse),
-        );
+        .filter((a) => canUseAccount(a, user!.id, nextScope, nextHouse));
     setTransactionAccount(r?.account_id || (allowed.length === 1 ? allowed[0].id : ''));
     setTransactionDate(r?.occurred_on || today());
     setMobile(false);
@@ -336,22 +333,27 @@ export default function App() {
   }
   async function write(table: keyof Data, payload: Row, id?: string) {
     if (demo) {
-      if (table === 'transactions' && payload.scope === 'personal') {
+      if (table === 'transactions') {
         const c = data.categories.find((c) => c.id === payload.category_id);
-        if (c?.household_id) {
-          let personal = data.categories.find(
+        if (c && c.household_id !== payload.household_id) {
+          let target = data.categories.find(
             (x) =>
-              !x.household_id &&
-              x.owner_user_id === user!.id &&
+              x.household_id === payload.household_id &&
+              (x.household_id || x.owner_user_id === user!.id) &&
               x.kind === c.kind &&
               x.name.trim().toLowerCase() === c.name.trim().toLowerCase(),
           );
-          if (!personal) {
-            personal = { ...c, id: crypto.randomUUID(), owner_user_id: user!.id, household_id: null };
-            const created = personal;
+          if (!target) {
+            target = {
+              ...c,
+              id: crypto.randomUUID(),
+              owner_user_id: user!.id,
+              household_id: payload.household_id,
+            };
+            const created = target;
             setData((d) => ({ ...d, categories: [...d.categories, created] }));
           }
-          payload = { ...payload, category_id: personal.id };
+          payload = { ...payload, category_id: target.id };
         }
       }
       setData((d) => ({
@@ -393,7 +395,11 @@ export default function App() {
         const amount = cents(v('amount')),
           a = data.accounts.find((a) => a.id === v('account'));
         if (amount <= 0) throw new Error('Informe um valor maior que zero.');
-        if (!a) throw new Error('Selecione uma conta.');
+        if (editing && changingScope && scopeProblem) throw new Error(scopeProblem);
+        if (formScope === 'household' && !myHouse) throw new Error('Selecione uma casa.');
+        if (!a || !canUseAccount(a, user!.id, formScope, house))
+          throw new Error('Selecione uma conta válida para este âmbito.');
+        if (!v('category')) throw new Error('Selecione uma categoria.');
         if (
           editing &&
           data.transaction_splits.some((s) => s.transaction_id === editing.id) &&
@@ -479,7 +485,15 @@ export default function App() {
         return;
       }
       setModal('');
-      notify(demo ? 'Salvo na demonstração.' : 'Salvo com sucesso.');
+      notify(
+        changingScope
+          ? formScope === 'personal'
+            ? 'Lançamento alterado para Pessoal.'
+            : 'Lançamento compartilhado com ' + myHouse?.name + '.'
+          : demo
+            ? 'Salvo na demonstração.'
+            : 'Salvo com sucesso.',
+      );
     });
   }
   async function toggleAccount(account: Row) {
@@ -645,6 +659,19 @@ export default function App() {
     deleteTable: DeletableTable =
       modal === 'delete-account' ? 'accounts' : modal === 'delete-category' ? 'categories' : 'transactions',
     deleteProblem = deleting && editing ? deletionBlock(deleteTable, editing, data) : '';
+  const editingTx = modal === 'transaction' ? editing : null;
+  const changingScope = !!editingTx && editingTx.scope !== formScope;
+  const scopeProblem = editingTx ? scopeBlock(editingTx, data, user?.id) : '';
+  const originalCategory = editingTx ? data.categories.find((c) => c.id === editingTx.category_id) : undefined;
+  const categoryOptions =
+    modal === 'transaction'
+      ? transactionCategories(data.categories, data.household_members, user?.id, kind, formScope, house).filter(
+          (c) => !hiddenIds.has(c.id) || c.id === editingTx?.category_id,
+        )
+      : [];
+  const categoryDefault = matchingCategory(categoryOptions, originalCategory);
+  const offerCopy =
+    changingScope && formScope === 'household' && originalCategory?.kind === kind && !categoryDefault;
   if (!ready)
     return (
       <div className="loading">
@@ -783,7 +810,7 @@ export default function App() {
                         {(t.kind === 'income' ? 'Entrada' : 'Saída') +
                           ' · ' +
                           (data.accounts.find((a) => a.id === t.account_id)?.name || 'Conta compartilhada') +
-                          (t.scope === 'household' ? ' · ' + name(t.user_id) : '')}
+                          (t.scope === 'household' ? ' · Casa · ' + name(t.user_id) : ' · Pessoal')}
                       </small>
                       <small className="compact-category">
                         {data.categories.find((c) => c.id === t.category_id)?.name || 'Sem categoria'}
@@ -1864,9 +1891,7 @@ export default function App() {
               <form onSubmit={save}>
                 {modal === 'transaction' && (
                   <>
-                    {editing && data.transaction_splits.some((s) => s.transaction_id === editing.id) && (
-                      <div className="info-banner">Com rateio ativo, somente a descrição pode ser alterada.</div>
-                    )}
+                    {scopeProblem && <div className="info-banner">{scopeProblem}</div>}
                     <div className="segmented full">
                       <button
                         type="button"
@@ -1906,14 +1931,19 @@ export default function App() {
                         Âmbito
                         <select
                           value={formScope}
-                          disabled={!!editing}
+                          name="scope"
+                          disabled={!!scopeProblem || !myHouse}
                           onChange={(e) => {
-                            setFormScope(e.target.value);
-                            if (
-                              data.accounts.find((a) => a.id === transactionAccount)?.household_id &&
-                              e.target.value === 'personal'
-                            )
-                              setTransactionAccount('');
+                            const next = e.target.value;
+                            setFormScope(next);
+                            setError('');
+                            const account = data.accounts.find((a) => a.id === transactionAccount);
+                            if (!account || !canUseAccount(account, user.id, next, house)) {
+                              const original = data.accounts.find((a) => a.id === editingTx?.account_id);
+                              setTransactionAccount(
+                                original && canUseAccount(original, user.id, next, house) ? original.id : '',
+                              );
+                            }
                           }}
                         >
                           <option value="personal">Pessoal</option>
@@ -1926,29 +1956,33 @@ export default function App() {
                           key={kind + formScope + house}
                           name="category"
                           required
-                          defaultValue={editing?.category_id || ''}
+                          defaultValue={categoryDefault}
                         >
                           <option value="" disabled>
                             Selecione
                           </option>
-                          {transactionCategories(
-                            data.categories,
-                            data.household_members,
-                            user.id,
-                            kind,
-                            formScope,
-                            house,
-                          )
-                            .filter((c) => !hiddenIds.has(c.id) || editing?.category_id === c.id)
-                            .map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                                {formScope === 'personal' && c.household_id ? ' · usar no Pessoal' : ''}
-                              </option>
-                            ))}
+                          {offerCopy && (
+                            <option value={originalCategory.id}>Usar “{originalCategory.name}” na casa</option>
+                          )}
+                          {categoryOptions.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                              {formScope === 'personal' && c.household_id ? ' · usar no Pessoal' : ''}
+                            </option>
+                          ))}
                         </select>
                       </label>
                     </div>
+                    {changingScope && (
+                      <p className="info-banner" role="status">
+                        {formScope === 'household'
+                          ? 'Se mantiver a conta pessoal, o lançamento continuará no seu extrato e também aparecerá na casa.'
+                          : 'O lançamento sairá da casa. Selecione a conta pessoal correspondente.'}
+                      </p>
+                    )}
+                    {editingTx && !myHouse && !scopeProblem && (
+                      <p className="form-note">Para compartilhar, crie uma casa ou entre em uma.</p>
+                    )}
                     <label>
                       Conta
                       <select
@@ -1962,11 +1996,7 @@ export default function App() {
                         </option>
                         {data.accounts
                           .filter((a) => !a.is_hidden || a.id === editing?.account_id)
-                          .filter(
-                            (a) =>
-                              (!a.household_id && a.owner_user_id === user.id) ||
-                              (formScope === 'household' && a.household_id === house),
-                          )
+                          .filter((a) => canUseAccount(a, user.id, formScope, house))
                           .map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.name} · {a.household_id ? 'Casa' : 'Pessoal'}
@@ -2000,20 +2030,12 @@ export default function App() {
                           data escolhida e não será somado nem descontado novamente do saldo atual.
                         </p>
                       )}
-                    {formScope === 'personal' &&
-                      transactionCategories(
-                        data.categories,
-                        data.household_members,
-                        user.id,
-                        kind,
-                        formScope,
-                        house,
-                      ).some((c) => c.household_id && !hiddenIds.has(c.id)) && (
-                        <p className="form-note">
-                          Ao usar uma categoria da casa, o CUME cria ou reutiliza uma categoria pessoal com o mesmo
-                          nome. Seu lançamento continua privado.
-                        </p>
-                      )}
+                    {formScope === 'personal' && categoryOptions.some((c) => c.household_id) && (
+                      <p className="form-note">
+                        Ao usar uma categoria da casa, o CUME cria ou reutiliza uma categoria pessoal com o mesmo
+                        nome. Seu lançamento continua privado.
+                      </p>
+                    )}
                     <p className="form-note">
                       <LockKeyhole size={14} />
                       {formScope === 'personal'
